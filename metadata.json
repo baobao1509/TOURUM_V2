@@ -1,0 +1,8 @@
+{
+  "name": "Tourum - Travel Forum",
+  "description": "A modern travel forum for sharing experiences, following travelers, and exploring the world together.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ---------------------------------------------------------
+    // 1. Global Safety Net & Helpers
+    // ---------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ---------------------------------------------------------
+    // 2. User Profiles
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isOwner(userId) && 
+                      incoming().isAdmin == false && 
+                      incoming().uid == userId;
+      allow update: if isOwner(userId) && 
+                      (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'bio', 'followersCount', 'followingCount', 'updatedAt'])) &&
+                      incoming().isAdmin == existing().isAdmin; // Prevent self-promoting to admin
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 3. Posts
+    // ---------------------------------------------------------
+    function isValidPost(data) {
+      return data.authorId is string && 
+             data.content is string && data.content.size() > 0 && data.content.size() <= 10000;
+    }
+
+    match /posts/{postId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidPost(incoming()) && isOwner(incoming().authorId);
+      allow update: if (isOwner(existing().authorId) && isValidPost(incoming()) && 
+                        incoming().diff(existing()).affectedKeys().hasOnly(['content', 'imageUrl', 'likesCount', 'commentsCount', 'reportsCount', 'updatedAt'])) ||
+                       isAdmin(); // Admin can update (e.g., mark as reported or cleanup)
+      allow delete: if isOwner(existing().authorId) || isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 4. Comments
+    // ---------------------------------------------------------
+    match /posts/{postId}/comments/{commentId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isOwner(incoming().authorId) && 
+                      incoming().postId == postId;
+      allow update: if isOwner(existing().authorId) && 
+                      incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt']);
+      allow delete: if isOwner(existing().authorId) || isAdmin() || isOwner(get(/databases/$(database)/documents/posts/$(postId)).data.authorId);
+    }
+
+    // ---------------------------------------------------------
+    // 5. Follows
+    // ---------------------------------------------------------
+    match /follows/{followId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isOwner(incoming().followerId);
+      allow delete: if isSignedIn() && isOwner(existing().followerId);
+    }
+
+    // ---------------------------------------------------------
+    // 6. Likes
+    // ---------------------------------------------------------
+    match /likes/{likeId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isOwner(incoming().userId);
+      allow delete: if isSignedIn() && isOwner(existing().userId);
+    }
+
+    // ---------------------------------------------------------
+    // 7. Reports
+    // ---------------------------------------------------------
+    match /reports/{reportId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn() && isOwner(incoming().reporterId);
+      allow delete: if isAdmin();
+    }
+  }
+}
